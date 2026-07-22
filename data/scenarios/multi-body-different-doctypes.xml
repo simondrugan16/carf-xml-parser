@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scenario: multi-body-different-doctypes
+  Purpose:  Two CARFBody entries with different RCASP DocTypeIndics.
+            Verifies that rcaspDocTypeIndics collects one entry per body
+            in the order the bodies appear.
+  Expected classification:
+    isTestData                   = false
+    hasOtherNexus                = false
+    hasCryptoUsers               = false
+    rcaspDocTypeIndics           = ["OECD1", "OECD2"]
+    allCryptoUsersAreCorrections = false
+    allCryptoUsersAreDeletions   = false
+-->
+<CARF_OECD xmlns="urn:oecd:ties:carf:v1"
+           xmlns:stf="urn:oecd:ties:carfstf:v5"
+           version="1.5">
+  <MessageSpec>
+    <TransmittingCountry>GB</TransmittingCountry>
+    <ReceivingCountry>US</ReceivingCountry>
+    <MessageType>CARF</MessageType>
+    <MessageRefId>MSG-MULTI-BODY</MessageRefId>
+    <MessageTypeIndic>CARF702</MessageTypeIndic>
+    <ReportingPeriod>2024-12-31</ReportingPeriod>
+    <Timestamp>2024-12-31T23:59:59</Timestamp>
+  </MessageSpec>
+  <CARFBody>
+    <RCASP>
+      <RCASP_ID>
+        <Entity>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">R1</TIN>
+          <Name>Body One RCASP</Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+        </Entity>
+      </RCASP_ID>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD1</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-B1</stf:DocRefId>
+      </DocSpec>
+    </RCASP>
+  </CARFBody>
+  <CARFBody>
+    <RCASP>
+      <RCASP_ID>
+        <Entity>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">R2</TIN>
+          <Name>Body Two RCASP</Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+        </Entity>
+      </RCASP_ID>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD2</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-B2</stf:DocRefId>
+      </DocSpec>
+    </RCASP>
+  </CARFBody>
+</CARF_OECD>

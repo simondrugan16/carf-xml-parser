@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scenario: test-data-oecd10-rcasp
+  Purpose:  RCASP.DocSpec.DocTypeIndic = OECD10 ("Resend Test Data"). The
+            file must therefore be flagged as test data, regardless of what
+            any CryptoUsers block says (there are no users here).
+  Expected classification:
+    isTestData                   = true
+    hasOtherNexus                = false
+    hasCryptoUsers               = false
+    rcaspDocTypeIndics           = ["OECD10"]
+    allCryptoUsersAreCorrections = false   (vacuous — no users)
+    allCryptoUsersAreDeletions   = false   (vacuous — no users)
+-->
+<CARF_OECD xmlns="urn:oecd:ties:carf:v1"
+           xmlns:stf="urn:oecd:ties:carfstf:v5"
+           version="1.5">
+  <MessageSpec>
+    <TransmittingCountry>GB</TransmittingCountry>
+    <ReceivingCountry>US</ReceivingCountry>
+    <MessageType>CARF</MessageType>
+    <MessageRefId>MSG-TESTDATA-RCASP</MessageRefId>
+    <MessageTypeIndic>CARF701</MessageTypeIndic>
+    <ReportingPeriod>2024-12-31</ReportingPeriod>
+    <Timestamp>2024-12-31T23:59:59</Timestamp>
+  </MessageSpec>
+  <CARFBody>
+    <RCASP>
+      <RCASP_ID>
+        <Entity>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">RCASP-TIN</TIN>
+          <Name>Test-Only Exchange Ltd</Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+        </Entity>
+      </RCASP_ID>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD10</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-RCASP-T10</stf:DocRefId>
+      </DocSpec>
+    </RCASP>
+  </CARFBody>
+</CARF_OECD>

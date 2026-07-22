@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scenario: test-data-oecd11-user
+  Purpose:  RCASP DocTypeIndic is OECD1 (production) but a CryptoUsers block
+            has OECD11 ("New Test Data"). ANY test-flagged DocTypeIndic
+            anywhere in the file marks the whole file as test data.
+  Expected classification:
+    isTestData                   = true
+    hasOtherNexus                = false
+    hasCryptoUsers               = true
+    rcaspDocTypeIndics           = ["OECD1"]
+    allCryptoUsersAreCorrections = false
+    allCryptoUsersAreDeletions   = false
+-->
+<CARF_OECD xmlns="urn:oecd:ties:carf:v1"
+           xmlns:stf="urn:oecd:ties:carfstf:v5"
+           version="1.5">
+  <MessageSpec>
+    <TransmittingCountry>GB</TransmittingCountry>
+    <ReceivingCountry>US</ReceivingCountry>
+    <MessageType>CARF</MessageType>
+    <MessageRefId>MSG-TESTDATA-USER</MessageRefId>
+    <MessageTypeIndic>CARF701</MessageTypeIndic>
+    <ReportingPeriod>2024-12-31</ReportingPeriod>
+    <Timestamp>2024-12-31T23:59:59</Timestamp>
+  </MessageSpec>
+  <CARFBody>
+    <RCASP>
+      <RCASP_ID>
+        <Entity>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">RCASP-TIN</TIN>
+          <Name>Mixed Test/Prod Exchange Ltd</Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+        </Entity>
+      </RCASP_ID>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD1</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-RCASP-P</stf:DocRefId>
+      </DocSpec>
+    </RCASP>
+    <CryptoUsers>
+      <UserID>
+        <Individual>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">USER-TIN</TIN>
+          <Name><FirstName>Test</FirstName><LastName>Trainee</LastName></Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+          <BirthInfo><BirthDate>1990-01-01</BirthDate></BirthInfo>
+        </Individual>
+      </UserID>
+      <RelevantTransactions>
+        <CryptoAsset>BTC</CryptoAsset>
+        <CryptoToCryptoIn>
+          <NumberofTransactions>1</NumberofTransactions>
+          <Amount currCode="USD">1.00</Amount>
+          <NumberofUnits>0.1</NumberofUnits>
+        </CryptoToCryptoIn>
+      </RelevantTransactions>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD11</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-USER-T11</stf:DocRefId>
+      </DocSpec>
+    </CryptoUsers>
+  </CARFBody>
+</CARF_OECD>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scenario: no-crypto-users
+  Purpose:  CARFBody with only an RCASP block and no CryptoUsers — legal per
+            the schema (CryptoUsers is minOccurs="0"). Used to check that the
+            "all users are corrections/deletions" flags are FALSE when there
+            are no users to speak of (vacuous-true would mislead a submitter).
+  Expected classification:
+    isTestData                   = false
+    hasOtherNexus                = false
+    hasCryptoUsers               = false
+    rcaspDocTypeIndics           = ["OECD1"]
+    allCryptoUsersAreCorrections = false
+    allCryptoUsersAreDeletions   = false
+-->
+<CARF_OECD xmlns="urn:oecd:ties:carf:v1"
+           xmlns:stf="urn:oecd:ties:carfstf:v5"
+           version="1.5">
+  <MessageSpec>
+    <TransmittingCountry>GB</TransmittingCountry>
+    <ReceivingCountry>US</ReceivingCountry>
+    <MessageType>CARF</MessageType>
+    <MessageRefId>MSG-NO-USERS</MessageRefId>
+    <MessageTypeIndic>CARF703</MessageTypeIndic>
+    <ReportingPeriod>2024-12-31</ReportingPeriod>
+    <Timestamp>2024-12-31T23:59:59</Timestamp>
+  </MessageSpec>
+  <CARFBody>
+    <RCASP>
+      <RCASP_ID>
+        <Entity>
+          <ResCountryCode>GB</ResCountryCode>
+          <TIN issuedBy="GB">RCASP-TIN</TIN>
+          <Name>Nothing-To-Report Exchange Ltd</Name>
+          <Address>
+            <CountryCode>GB</CountryCode>
+            <AddressFix><City>London</City></AddressFix>
+          </Address>
+        </Entity>
+      </RCASP_ID>
+      <DocSpec>
+        <stf:DocTypeIndic>OECD1</stf:DocTypeIndic>
+        <stf:DocRefId>DOC-RCASP-NOUSERS</stf:DocRefId>
+      </DocSpec>
+    </RCASP>
+  </CARFBody>
+</CARF_OECD>
