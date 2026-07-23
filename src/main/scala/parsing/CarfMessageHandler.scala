@@ -6,27 +6,44 @@ import models._
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, LocalDateTime, OffsetDateTime, ZoneOffset}
 import java.time.format.DateTimeParseException
+import scala.util.Try
 
 /**
  * SAX handler for CARF (Crypto-Asset Reporting Framework) XML.
  *
- * Why a path stack? Unlike the earlier demo, several element names
- * (`Name`, `DocRefId`, `NumberofTransactions`, ...) appear in more
- * than one place in the CARF schema, and mean different things
- * depending on where they occur. Instead of a flurry of boolean
- * flags we keep a stack of ancestor element names and check the
- * current path when we care about disambiguation.
+ * Why a path stack? Several element names (`Name`, `DocRefId`,
+ * `NumberofTransactions`, `DocTypeIndic`, ...) appear in more than
+ * one place in the CARF schema and mean different things depending
+ * on where they occur. Instead of a flurry of boolean flags we keep
+ * a stack of ancestor element names and check the current path when
+ * we care about disambiguation.
  *
- * We only capture SUMMARIES per body:
+ * What we capture as we stream, per body:
  *   - RCASP name (from Individual first+last name, or Entity name)
  *   - RCASP DocRefId
  *   - number of CryptoUsers in the body
  *   - running sum of NumberofTransactions across all users
  *
- * That keeps memory flat regardless of file size — the important
- * property when a single message can be up to 250 MB.
+ * And file-wide, for `FileClassification`:
+ *   - whether any DocTypeIndic anywhere is one of the OECD10–13
+ *     test-data values
+ *   - whether any RCASP has an `<OtherNexus>` element
+ *   - whether any `<CryptoUsers>` block exists
+ *   - the list of RCASP.DocSpec.DocTypeIndic values (one per body)
+ *   - the list of CryptoUsers.DocSpec.DocTypeIndic values (used to
+ *     compute the two `allCryptoUsersAre…` flags)
+ *
+ * All accumulators are private `var`s scoped to this handler
+ * instance, mutated only from SAX callbacks (single-threaded per
+ * parse). The handler exposes an immutable `ValidatedNec` through
+ * [[buildResult]], so nothing outside the handler sees mutation.
+ *
+ * Memory stays flat regardless of file size — the important property
+ * when a single message can be up to 250 MB. The
+ * `cryptoUserDocTypeIndics` buffer grows with the number of users,
+ * but its contents are transient (discarded after `buildResult`).
  *
  * Namespace note: we match on `localName` only. Local names are
  * unique enough across the CARF namespaces we care about, so the
@@ -164,10 +181,9 @@ final class CarfMessageHandler extends DefaultHandler {
       }
 
     val validatedTimestamp: ValidatedNec[ParseError, Instant] =
-      try Instant.parse(withZ(timestamp)).validNec
-      catch {
-        case _: DateTimeParseException =>
-          ParseError.BadDateTime("Timestamp", timestamp).invalidNec
+      parseXsdDateTime(timestamp) match {
+        case Some(instant) => instant.validNec
+        case None          => ParseError.BadDateTime("Timestamp", timestamp).invalidNec
       }
 
     val users = cryptoUserDocTypeIndics
@@ -214,21 +230,22 @@ final class CarfMessageHandler extends DefaultHandler {
   }
 
   /**
-   * `xsd:dateTime` allows a bare "2024-12-31T23:59:59" (no zone) which
-   * `Instant.parse` refuses. Append "Z" only if there is no zone
-   * designator or offset already.
+   * `xsd:dateTime` is more permissive than `Instant.parse`. It accepts
+   *  - a bare `2024-12-31T23:59:59`      (no zone)
+   *  - a UTC form `2024-12-31T23:59:59Z`
+   *  - an explicit offset `…±HH:MM`
+   *
+   * We try each of the three ISO forms in turn. Anything that matches
+   * none of them (empty string, garbage) returns `None` and the caller
+   * surfaces a [[ParseError.BadDateTime]].
    */
-  private def withZ(ts: String): String =
-    if (ts.isEmpty || ts.endsWith("Z") || hasOffset(ts)) ts else ts + "Z"
-
-  private def hasOffset(ts: String): Boolean = {
-    val afterT = ts.indexOf('T')
-    if (afterT < 0) false
-    else {
-      val tail = ts.substring(afterT + 1)
-      tail.exists(c => c == '+' || (c == '-' && tail.indexOf(c) > 0))
-    }
-  }
+  private def parseXsdDateTime(ts: String): Option[Instant] =
+    if (ts.isEmpty) None
+    else
+      Try(Instant.parse(ts))                                            // ends in "Z"
+        .orElse(Try(OffsetDateTime.parse(ts).toInstant))                // ±HH:MM offset
+        .orElse(Try(LocalDateTime.parse(ts).toInstant(ZoneOffset.UTC))) // no zone → treat as UTC
+        .toOption
 
   private final class BodyBuilder {
     var rcaspFirstName    = ""

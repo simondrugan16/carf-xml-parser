@@ -26,20 +26,7 @@ class ParallelValidatorSpec extends AnyFlatSpec with Matchers {
     intercept[IllegalArgumentException](new ParallelValidator(parser, 0))
   }
 
-  it should "reject non-positive maxConcurrent when useSemaphore is on" in {
-    intercept[IllegalArgumentException](
-      new ParallelValidator(parser, poolSize = 1, useSemaphore = true, maxConcurrent = 0)
-    )
-  }
-
-  it should "ignore maxConcurrent when useSemaphore is off" in {
-    // maxConcurrent = 0 is fine when the semaphore is disabled — the
-    // value is simply unused.
-    val v = new ParallelValidator(parser, poolSize = 1)
-    try v.close() finally ()
-  }
-
-  "validateAllBlocking (semaphore off)" should "validate a batch and return per-file results" in {
+  "validateAllBlocking" should "validate a mixed batch and return per-file results" in {
     val good = writeTempXml("good", CarfFixtures.ValidEntityRcasp)
     val bad  = writeTempXml("bad",  CarfFixtures.InvalidCarf)
 
@@ -54,11 +41,12 @@ class ParallelValidatorSpec extends AnyFlatSpec with Matchers {
     } finally v.close()
   }
 
-  "validateAllBlocking (semaphore on)" should "throttle in-flight parses and still return all results" in {
+  it should "process batches larger than the pool without dropping results" in {
+    // 6 files with a pool of 2 exercises the "caller loop paces itself
+    // against the internal semaphore" path — the extra files can't be
+    // in flight until earlier ones release a permit.
     val files = (1 to 6).map(i => writeTempXml(s"good-$i", CarfFixtures.ValidEntityRcasp))
-    // maxConcurrent=2 with a pool of 4 means only two parses run at
-    // once; the other four wait for the caller to acquire a permit.
-    val v = new ParallelValidator(parser, poolSize = 4, useSemaphore = true, maxConcurrent = 2)
+    val v     = new ParallelValidator(parser, poolSize = 2)
     try {
       val results = v.validateAllBlocking(files, 30.seconds)
       results should have size 6

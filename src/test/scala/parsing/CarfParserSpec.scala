@@ -89,18 +89,13 @@ class CarfParserSpec extends AnyFlatSpec with Matchers {
     }
   }
 
-  it should "handle optional MessageSpec fields (Warning, Contact) and a negative-offset timestamp" in {
+  it should "handle optional MessageSpec fields (Warning, Contact) and an offset-bearing timestamp" in {
     parser.parse(bytes(CarfFixtures.ValidWithOptionalHeader)) match {
-      case Validated.Invalid(errs) =>
-        // Instant.parse can't handle the "-05:00" offset, so BadDateTime
-        // is expected. What we're really covering here is that the
-        // handler routes through the offset branch of `hasOffset` and
-        // the MessageSpec case _ fallthrough on Warning/Contact.
-        errs.exists(_.isInstanceOf[ParseError.BadDateTime]) shouldBe true
       case Validated.Valid(msg) =>
-        // If a future refactor teaches parseTimestamp offset support,
-        // this branch documents the expected fields.
         msg.spec.messageRefId shouldBe "MSG-OPT"
+        // "-05:00" offset ⇒ UTC 04:59:59 the following day.
+        msg.spec.timestamp shouldBe Instant.parse("2025-01-01T04:59:59Z")
+      case other => fail(other.toString)
     }
   }
 
@@ -152,14 +147,14 @@ class CarfParserSpec extends AnyFlatSpec with Matchers {
     val strict = CarfParser.fromSchemaFile(new java.io.File(CarfParser.DefaultSchemaPath), maxErrors = tinyMaxErrors)
     strict.parse(new java.io.File("data/invalid-carf.xml")) match {
       case Validated.Invalid(errs) =>
-        // With maxErrors = 3 we should see at most 3 SchemaViolation
-        // entries plus one "Truncated…" sentinel, plus any crash-guard
-        // errors from the handler (BadDate/BadDateTime). Total <= 5.
-        errs.length.toInt should be <= 5
-        errs.iterator.exists {
-          case sv: ParseError.SchemaViolation => sv.message.startsWith("Truncated:")
-          case _                              => false
-        } shouldBe true
+        // invalid-carf.xml has 5 raw schema errors (bad enum, bad
+        // date, etc.). With maxErrors = 3 the parser keeps the first
+        // 3, adds one "Truncated…" sentinel, drops the last 2, and
+        // then the handler's BadDate crash-guard adds one more —
+        // exactly 5 entries in total.
+        val schemaOnly = errs.iterator.collect { case sv: ParseError.SchemaViolation => sv }.toList
+        schemaOnly.count(_.message.startsWith("Truncated:")) shouldBe 1
+        errs.length.toInt shouldBe 5
       case other => fail(other.toString)
     }
   }
@@ -183,6 +178,14 @@ class CarfParserSpec extends AnyFlatSpec with Matchers {
           case _: ParseError.FatalXmlError => true
           case _                            => false
         } shouldBe true
+      case other => fail(other.toString)
+    }
+  }
+
+  it should "return IoFailure when parse(File) is given a non-existent file" in {
+    parser.parse(new File("data/does-not-exist-carf.xml")) match {
+      case Validated.Invalid(errs) =>
+        errs.exists(_.isInstanceOf[ParseError.IoFailure]) shouldBe true
       case other => fail(other.toString)
     }
   }

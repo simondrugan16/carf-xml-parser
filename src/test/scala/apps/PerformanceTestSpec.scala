@@ -30,7 +30,7 @@ class PerformanceTestSpec extends AnyFlatSpec with Matchers {
 
     noException should be thrownBy PerformanceTest.main(Array(
       s"dir=${dir.getAbsolutePath}",
-      "concurrency=2", "pool=2", "repeat=2", "timeout=60",
+      "pool=2", "repeat=2", "timeout=60",
     ))
   }
 
@@ -41,7 +41,7 @@ class PerformanceTestSpec extends AnyFlatSpec with Matchers {
 
     noException should be thrownBy PerformanceTest.main(Array(
       s"files=${ok.getAbsolutePath},${bad.getAbsolutePath}",
-      "concurrency=1", "pool=1",
+      "pool=1",
     ))
   }
 
@@ -69,7 +69,7 @@ class PerformanceTestSpec extends AnyFlatSpec with Matchers {
       s"dir=${dir.getAbsolutePath}",
       "schema=data/schemas/CARFXML_v1.5.xsd",
       "bogus",
-      "concurrency=1", "pool=1",
+      "pool=1",
     ))
   }
 
@@ -84,7 +84,7 @@ class PerformanceTestSpec extends AnyFlatSpec with Matchers {
       val w = new PrintWriter(f, "UTF-8")
       try w.write(CarfFixtures.ValidEntityRcasp) finally w.close()
     }
-    noException should be thrownBy PerformanceTest.main(Array("concurrency=1", "pool=1"))
+    noException should be thrownBy PerformanceTest.main(Array("pool=1"))
   }
 
   it should "cover the >10-invalid-files branch of the report with per-error named files" in {
@@ -96,7 +96,7 @@ class PerformanceTestSpec extends AnyFlatSpec with Matchers {
 
     noException should be thrownBy PerformanceTest.main(Array(
       s"dir=${dir.getAbsolutePath}",
-      "concurrency=2", "pool=2",
+      "pool=2",
     ))
   }
 }

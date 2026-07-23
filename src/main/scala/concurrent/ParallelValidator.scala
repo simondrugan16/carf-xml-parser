@@ -19,33 +19,30 @@ import scala.util.Try
  *    read access, and each `parse` call builds its own SAXParser, so
  *    no locking is needed on the hot path.
  *
- * Optional throttling (`useSemaphore = true`) inserts a semaphore that
- * caps in-flight parses to `maxConcurrent`. The semaphore is acquired
- * on the CALLER'S THREAD (before `Future.apply` submits the task),
- * which paces the whole batch's bookkeeping — with the semaphore off,
- * N Future objects for N files are all allocated eagerly and queued;
- * with it on, only up to `maxConcurrent` are in flight at once, so
- * memory stays bounded even for very large batches.
+ * `poolSize` is the only knob. It bounds two things at once:
  *
- * When to turn it on: batches whose file count could be much larger
- * than the pool size, or when each parse's peak memory is what you
- * really want to cap. For small, known batches (`files.size <=
- * poolSize`), leave it off — the pool itself is the limit.
+ *  - How many parses run in parallel (via the executor).
+ *  - How many parses are IN FLIGHT (queued or running) at any moment
+ *    — a semaphore sized to `poolSize` is acquired on the caller
+ *    thread BEFORE `Future.apply`, so a batch of a million files
+ *    doesn't allocate a million Future objects up front.
+ *
+ * The caller loop paces itself against the semaphore, so if you're
+ * calling `validateAll` from a single-threaded ExecutionContext you
+ * should wrap it in a `Future { validator.validateAll(...) }` on a
+ * different EC — otherwise you'll pin the caller thread until the
+ * whole batch is submitted.
  */
 final class ParallelValidator(
   parser: CarfParser,
   poolSize: Int,
-  useSemaphore: Boolean = false,
-  maxConcurrent: Int    = 0,
 ) extends AutoCloseable {
 
   require(poolSize > 0, "poolSize must be > 0")
-  if (useSemaphore) require(maxConcurrent > 0, "maxConcurrent must be > 0 when useSemaphore is true")
 
-  private val executor                        = Executors.newFixedThreadPool(poolSize, namedFactory)
-  private implicit val ec: ExecutionContext   = ExecutionContext.fromExecutor(executor)
-  private val gate: Option[Semaphore]         =
-    if (useSemaphore) Some(new Semaphore(maxConcurrent, /* fair = */ true)) else None
+  private val executor                      = Executors.newFixedThreadPool(poolSize, namedFactory)
+  private implicit val ec: ExecutionContext = ExecutionContext.fromExecutor(executor)
+  private val gate                          = new Semaphore(poolSize, /* fair = */ true)
 
   /**
    * Validate a batch of files. Returns a Future that completes with
@@ -53,9 +50,9 @@ final class ParallelValidator(
    */
   def validateAll(files: Seq[File]): Future[Seq[FileResult]] = {
     val futures = files.map { f =>
-      // Acquire BEFORE Future.apply so the caller thread paces the
-      // submission loop. When the semaphore is off this is a no-op.
-      gate.foreach(_.acquire())
+      // Block the caller until a pool slot is free — bounds in-flight
+      // Future allocations to `poolSize` regardless of batch size.
+      gate.acquire()
 
       val task = Future {
         val started = System.nanoTime()
@@ -66,12 +63,9 @@ final class ParallelValidator(
         FileResult(f, result, System.nanoTime() - started)
       }
 
-      // Release regardless of success or failure. `andThen` runs after
-      // the task completes and preserves the original result.
-      gate match {
-        case Some(sem) => task.andThen { case _ => Try(sem.release()) }
-        case None      => task
-      }
+      // Release regardless of outcome. `andThen` runs after the task
+      // completes and preserves the original result.
+      task.andThen { case _ => Try(gate.release()) }
     }
     Future.sequence(futures)
   }

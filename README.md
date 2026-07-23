@@ -22,8 +22,9 @@ adds no rules on top.
   `IoFailure`.
 - **Security hardening** — XXE, external entities, and doctypes are
   disabled.
-- **Concurrent validation** — dedicated thread pool + semaphore, caps
-  in-flight parses independently of pool size.
+- **Concurrent validation** — dedicated thread pool; a semaphore
+  sized to the pool caps in-flight parses so batches of any size
+  don't blow the heap.
 - **Streaming download** — the parser accepts any `InputStream`, so an
   HTTP response body streams straight into the SAX parser without ever
   hitting disk.
@@ -93,6 +94,7 @@ XSD is what decides validity.
 final case class ParsedCarfMessage(
   spec: MessageSpec,
   bodies: List[CarfBody],
+  classification: FileClassification,
 )
 
 final case class MessageSpec(
@@ -179,23 +181,23 @@ target file size is reached.
 
 ### Performance test
 
-Validate every `*.xml` under `data/generated/` with default
-concurrency (#CPU cores):
+Validate every `*.xml` under `data/generated/` with the default
+pool size (`#CPU cores`):
 
 ```shell
 sbt "runMain apps.PerformanceTest"
 ```
 
-Explicit pool / concurrency / repeat knobs:
+Explicit pool / repeat knobs:
 
 ```shell
-sbt "runMain apps.PerformanceTest dir=data/generated pool=8 concurrency=4 repeat=3"
+sbt "runMain apps.PerformanceTest dir=data/generated pool=8 repeat=3"
 ```
 
 A specific set of files:
 
 ```shell
-sbt "runMain apps.PerformanceTest files=data/generated/carf-1mb.xml,data/generated/carf-10mb.xml concurrency=2"
+sbt "runMain apps.PerformanceTest files=data/generated/carf-1mb.xml,data/generated/carf-10mb.xml pool=2"
 ```
 
 ### Tests
@@ -248,6 +250,17 @@ That's the actual overhead ceiling of the classification design on
 our target file size. The transient heap growth (~76 MB) includes
 Xerces buffers and the SAX parse itself, not just our `ArrayBuffer`.
 
+Current coverage baseline: **90.6% statement, 87.0% branch** across
+**75 tests**. `StreamingDownloader`, `SchemaLoader`, and the
+case-class models are 100%; the parser + handler are ≥94%. The
+uncovered remainder is either dead code (Scala exhaustiveness
+fallthroughs), fallback branches that would need a hostile Xerces
+mock (`SAXException` thrown with no recorded errors), or code that
+would require impractical setup (default `XmlGenerator` batch
+generates a 250 MB file; `ParallelValidator` only hits
+`shutdownNow` after a 30-second hang). None of those paths are
+worth refactoring the production code to reach.
+
 ### Named scenario fixtures
 
 `data/scenarios/` holds ten small CARF files, one per behaviour the
@@ -260,18 +273,8 @@ generates a large file on the fly (default 10 MB, scale up via
 `-Dscenario.large.mb=250`) to prove classification doesn't slow
 parsing down on a big input.
 
-Current baseline: **97.5% statement, 91.9% branch** across 49 tests.
-`StreamingDownloader`, `SchemaLoader`, and the case-class models are
-100%; the parser + handler are ≥94%. The uncovered remainder is either
-dead code (Scala exhaustiveness fallthroughs), fallback branches that
-would need a hostile Xerces mock (`SAXException` thrown with no
-recorded errors), or would require impractical setup (default
-`XmlGenerator` batch generates a 250 MB file; `ParallelValidator` only
-hits `shutdownNow` after a 30-second hang). None of these paths are
-worth refactoring the production code to reach.
-
 Sample output on the demo machine (1 MB + 10 MB, 3 repeats each,
-concurrency=2, pool=2, JDK 21):
+pool=2, JDK 21):
 
 ```
 Performance test
@@ -279,7 +282,6 @@ Performance test
   files:        2 unique (6 runs total)
   total size:   33.1 MB across all runs
   pool size:    2
-  concurrency:  2
 
 Wall clock:      827 ms
 Throughput:      7.25 files/s | 40.0 MB/s
@@ -312,18 +314,13 @@ StreamingDownloader.withStream("https://example.com/big.xml") { in =>
   parser.parse(in)
 }
 
-// Concurrent batch — dedicated pool, semaphore OFF by default:
+// Concurrent batch — `poolSize` is the only knob, and it caps both
+// parallelism AND the number of in-flight Future allocations (a
+// semaphore of that many permits is acquired on the caller thread
+// before Future.apply). See the resilience notes below.
 val validator = new ParallelValidator(parser, poolSize = 8)
 try validator.validateAllBlocking(files, 30.minutes)
 finally validator.close()
-
-// Same batch WITH the semaphore feature switch, capping in-flight
-// parses at 4 regardless of pool size. Acquires on the caller thread
-// BEFORE the Future is created, so a batch of a million files does
-// not allocate a million Futures up front.
-val throttled = new ParallelValidator(
-  parser, poolSize = 8, useSemaphore = true, maxConcurrent = 4,
-)
 ```
 
 ## Suggested walkthrough
@@ -340,10 +337,13 @@ val throttled = new ParallelValidator(
 6. `src/main/scala/parsing/CarfParser.scala` — how validation and
    extraction are wired together, plus XXE hardening.
 7. `src/main/scala/concurrent/ParallelValidator.scala` — dedicated
-   pool + semaphore.
+   pool + semaphore sized to the pool.
 8. `src/main/scala/http/StreamingDownloader.scala` — JDK `HttpClient`
    giving us a streaming body.
-9. Run `Demo` → `XmlGenerator` → `PerformanceTest`.
+9. `data/scenarios/` (+ its README + `ScenariosSpec`) — named
+   behavioural fixtures for every `FileClassification` flag.
+10. Run `Demo` → `XmlGenerator` → `PerformanceTest` →
+    `WorstCasePerformanceTest`.
 
 ## Scaling this up (all implemented)
 
@@ -352,9 +352,10 @@ val throttled = new ParallelValidator(
   `InputStream` directly from the socket. In a Play application,
   substitute `WSClient.url(...).stream()` in the same shape.
 - **Concurrency control** — `concurrent.ParallelValidator` runs on a
-  dedicated named thread pool (never `ExecutionContext.global`) and
-  uses a `Semaphore` to bound in-flight parses independently of pool
-  size. Close it via `AutoCloseable`.
+  dedicated named thread pool (never `ExecutionContext.global`). A
+  semaphore sized to the pool bounds in-flight parses so a
+  million-file batch never allocates a million Futures up front.
+  Close it via `AutoCloseable`.
 - **Real (multi-file) schemas** — the CARF bundle in `data/schemas/`
   is loaded via `parsing.SchemaLoader`; the JDK resolves the two
   `xs:import`s automatically.
@@ -380,13 +381,12 @@ tenancy (containers with cgroup CPU limits, unowned neighbours).
   bug, deeply-nested XML) becomes an `IoFailure` for that one file
   instead of failing the whole batch. `OutOfMemoryError`,
   `InterruptedException`, `ThreadDeath` remain uncaught by design.
-- **`useSemaphore` feature switch on `ParallelValidator`** — off by
-  default. When on, the semaphore is acquired on the CALLER'S thread
-  before `Future.apply` is invoked. This paces the whole submission
-  loop, so `validateAll(seqOfAMillionFiles)` never allocates a
-  million Futures at once. When off, the executor's own queue caps
-  concurrency at `poolSize` and the loop runs to completion eagerly —
-  simpler, but only appropriate for small batches.
+- **Single-knob `ParallelValidator`** — `poolSize` bounds two things
+  at once: parallelism (number of parses actually running) and
+  in-flight allocations (a semaphore of `poolSize` permits is
+  acquired on the CALLER's thread before `Future.apply`). This means
+  `validateAll(seqOfAMillionFiles)` never allocates a million Futures
+  up front — the caller loop paces itself against the pool.
 - **Dedicated thread pool, never `ExecutionContext.global`** — a hung
   or heavy parse cannot starve Play handlers, cats-effect, or any
   other Future work in the same JVM.
@@ -409,12 +409,14 @@ schema or requirements evolve.
   stricter checks than the XSD provides, they should be layered *after*
   parsing, not baked into the SAX handler.
 - **Belt-and-braces date parsing.** `CarfMessageHandler` calls
-  `LocalDate.parse` and `Instant.parse` on the date/time fields and
-  produces `BadDate` / `BadDateTime` on failure. This exists so that
-  a downstream service which has (say) chosen to skip XSD validation
-  during a repair scenario doesn't crash with an unhandled
-  `DateTimeParseException`. When the XSD is active it will never fire
-  independently of a schema violation.
+  `LocalDate.parse` and `parseXsdDateTime` on the date/time fields
+  and produces `BadDate` / `BadDateTime` on failure. This is a
+  **crash guard**: a downstream service that has (say) chosen to
+  skip XSD validation during a repair scenario doesn't crash with
+  an unhandled `DateTimeParseException`. `parseXsdDateTime` covers
+  the three `xs:dateTime` shapes (Z-suffixed, `±HH:MM` offset,
+  no-zone) so a schema-valid timestamp never trips the guard
+  spuriously — the guard only fires on genuinely bad input.
 - **Namespace matching.** The handler matches on `localName` only.
   This is safe today because the names we look at (`MessageSpec`,
   `Individual`, `Entity`, `DocRefId`, `NumberofTransactions`, ...) are
@@ -429,7 +431,61 @@ schema or requirements evolve.
 
 ## Implementation log
 
-### v6 — current
+### v8 — current
+
+- **Bug fix: `parse(File)` now surfaces missing/unreadable files as
+  `IoFailure`** instead of throwing `FileNotFoundException` before
+  entering its own error-handling try block. Previously a single
+  missing file in a `ParallelValidator` batch could take down the
+  whole batch because the raw exception escaped through
+  `Future.sequence`.
+- **Bug fix: offset-bearing `xs:dateTime` values now parse correctly**.
+  The old handler used `Instant.parse(withZ(ts))` which rejects
+  `±HH:MM` offsets — a schema-valid `2024-12-31T23:59:59-05:00` was
+  being reported as `BadDateTime` even though the XSD accepts it.
+  Replaced with `parseXsdDateTime` that tries the three ISO-8601
+  shapes in order (Z-suffixed, offset, no-zone), converts everything
+  to UTC `Instant`.
+- **Simplification:** deleted `withZ` and `hasOffset` helpers — the
+  new `parseXsdDateTime` supersedes both. `hasOffset` also had a
+  subtly wrong `tail.indexOf(c) > 0` inside a `.exists` loop that
+  was effectively O(n²); gone now.
+- **Tests refreshed:** offset-timestamp test now asserts `Valid`
+  with the correct UTC-converted `Instant`; new test covers the
+  `parse(File)` missing-file path; the truncation test tightened
+  from `<= 5` to `shouldBe 5` (3 real schema errors + sentinel +
+  1 crash-guard).
+- **README staleness swept**: `ParsedCarfMessage` sketch now includes
+  `classification`; three places that misdescribed the semaphore
+  (post-v7 collapse) corrected; coverage numbers refreshed; suggested
+  walkthrough now includes `data/scenarios/` and
+  `WorstCasePerformanceTest`; belt-and-braces date-parsing note
+  updated to reflect that the guard no longer fires on schema-valid
+  offset timestamps.
+- Total: **75 tests passing**.
+
+### v7
+
+- **`ParallelValidator` collapsed to a single `poolSize` knob.** The
+  earlier v5 `useSemaphore` + `maxConcurrent` combo was redundant
+  against a **dedicated** thread pool: `concurrency > pool` had no
+  effect (pool workers are the ceiling anyway), and `concurrency <
+  pool` just left pool threads idle. The two-knob design only made
+  sense on a shared executor, which this project deliberately
+  doesn't use.
+- **What replaces it.** The semaphore is now always on, always sized
+  to `poolSize`, and acquired on the caller thread before
+  `Future.apply`. Same net behaviour as `useSemaphore = true,
+  maxConcurrent = poolSize` in v5 — small batches see no change,
+  large batches never allocate more than `poolSize` in-flight Futures.
+- **CLI:** `apps.PerformanceTest` no longer accepts `concurrency=`;
+  only `pool=` remains. `apps.PerformanceTest`'s printed banner and
+  the sample output in this README drop the "concurrency: …" line.
+- Total: **74 tests passing** (was 76 — the two `useSemaphore =
+  true|false` round-trip tests collapsed into one "batch larger than
+  pool" test).
+
+### v6
 
 - **`data/scenarios/` directory** — ten named CARF fixtures, one per
   parser behaviour worth checking (production baseline, RCASP vs user

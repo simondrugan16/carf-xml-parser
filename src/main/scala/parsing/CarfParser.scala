@@ -110,8 +110,21 @@ final class CarfParser(compiledSchema: Schema, val maxErrors: Int = CarfParser.D
 
   /** Convenience: parse straight from a file on disk. */
   def parse(file: File): ValidatedNec[ParseError, ParsedCarfMessage] = {
-    val in = new java.io.BufferedInputStream(new java.io.FileInputStream(file))
-    try parse(in: InputStream) finally in.close()
+    // Open the file inside the ValidatedNec envelope so a missing /
+    // unreadable file becomes an IoFailure instead of a thrown
+    // FileNotFoundException — callers already expect an Invalid on
+    // any file-level problem.
+    val opened: Either[ParseError, InputStream] =
+      try Right(new java.io.BufferedInputStream(new java.io.FileInputStream(file)))
+      catch {
+        case e: IOException =>
+          Left(ParseError.IoFailure(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))
+      }
+    opened match {
+      case Left(err) => err.invalidNec
+      case Right(in) =>
+        try parse(in) finally in.close()
+    }
   }
 }
 

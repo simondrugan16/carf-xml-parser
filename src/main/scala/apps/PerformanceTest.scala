@@ -14,12 +14,12 @@ import scala.concurrent.duration._
  *
  * Usage:
  *   sbt "runMain apps.PerformanceTest"
- *     -> validates every *.xml under data/generated/ with default
- *        concurrency
+ *     -> validates every *.xml under data/generated/ with pool size
+ *        equal to #CPU cores
  *
- *   sbt "runMain apps.PerformanceTest dir=data/generated concurrency=8 pool=8"
+ *   sbt "runMain apps.PerformanceTest dir=data/generated pool=8"
  *
- *   sbt "runMain apps.PerformanceTest files=a.xml,b.xml,c.xml concurrency=4"
+ *   sbt "runMain apps.PerformanceTest files=a.xml,b.xml,c.xml pool=4"
  *
  *   sbt "runMain apps.PerformanceTest dir=data/generated repeat=3"
  *     -> validate each file `repeat` times (for warmed-up timings)
@@ -54,10 +54,9 @@ object PerformanceTest {
                 |  files:        ${files.size} unique (${batch.size} runs total)
                 |  total size:   ${totalBytes.toDouble / (1024 * 1024)}%.1f MB across all runs
                 |  pool size:    ${cfg.pool}
-                |  concurrency:  ${cfg.concurrency}
                 |""".stripMargin)
 
-    val validator = new ParallelValidator(parser, poolSize = cfg.pool, maxConcurrent = cfg.concurrency)
+    val validator = new ParallelValidator(parser, poolSize = cfg.pool)
     try {
       // Encourage a clean baseline before timing.
       System.gc()
@@ -130,7 +129,6 @@ object PerformanceTest {
     files: Option[Seq[File]],
     schema: Option[File],
     pool: Int,
-    concurrency: Int,
     repeat: Int,
     timeout: FiniteDuration,
   )
@@ -142,13 +140,12 @@ object PerformanceTest {
         if (i < 0) None else Some(s.substring(0, i) -> s.substring(i + 1))
       }.toMap
       Config(
-        dir         = kv.get("dir").map(new File(_)),
-        files       = kv.get("files").map(_.split(",").toSeq.map(new File(_))),
-        schema      = kv.get("schema").map(new File(_)),
-        pool        = kv.get("pool").map(_.toInt).getOrElse(Runtime.getRuntime.availableProcessors()),
-        concurrency = kv.get("concurrency").map(_.toInt).getOrElse(Runtime.getRuntime.availableProcessors()),
-        repeat      = kv.get("repeat").map(_.toInt).getOrElse(1),
-        timeout     = kv.get("timeout").map(s => s.toLong.seconds).getOrElse(30.minutes),
+        dir     = kv.get("dir").map(new File(_)),
+        files   = kv.get("files").map(_.split(",").toSeq.map(new File(_))),
+        schema  = kv.get("schema").map(new File(_)),
+        pool    = kv.get("pool").map(_.toInt).getOrElse(Runtime.getRuntime.availableProcessors()),
+        repeat  = kv.get("repeat").map(_.toInt).getOrElse(1),
+        timeout = kv.get("timeout").map(s => s.toLong.seconds).getOrElse(30.minutes),
       )
     }
   }
